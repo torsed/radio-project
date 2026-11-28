@@ -1,0 +1,1 @@
+nightly yt-dlp 2026.11.24.232653 — installed in /opt/yt-dlp; backup /opt/yt-dlp-backup-stable-20261123; verified stream 201988593 bytes and production feed 64512 bytes/12s

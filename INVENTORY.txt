@@ -1,5 +1,6 @@
 INVENTORY.txt	0 bytes
-SHA256SUMS	3113 bytes
+README.md	15 bytes
+SHA256SUMS	3283 bytes
 configs/radio-stream-feeder.service	1420 bytes
 configs/radio-warp-docker-relay.service	286 bytes
 configs/radio-watchdog.service	151 bytes
@@ -13,6 +14,7 @@ production/radio-dispatch.py	71015 bytes
 production/radio-queue-pump.py	30548 bytes
 production/radio-stream-feeder.py	31734 bytes
 production/radio-watchdog.py	5241 bytes
+reports/NIGHTLY_FIX.txt	174 bytes
 reports/export_cookies.py	1039 bytes
 reports/radio-dispatch.py	71015 bytes
 reports/radio-stream-feeder.py	31734 bytes
@@ -29,4 +31,4 @@ tests/test_dispatcher.py	12061 bytes
 tests/test_feeder.py	10321 bytes
 tests/test_pump.py	21058 bytes
 tests/test_pump_retry.py	2193 bytes
-ПРОЕКТ.md	8530 bytes
+ПРОЕКТ.md	8398 bytes

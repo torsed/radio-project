@@ -1,5 +1,6 @@
-7dc618365d90fbee0ceb46d938251bf57afdd21ec72c790109e8d674f00d3480  ./INVENTORY.txt
-9ee7a5f67755ea424f1cef97360d964c90e565ac0f21c0ca58de545273c03ff8  ./SHA256SUMS
+f85cc9a827ab6aa170096fa00e443de56274d4bd2db0c74a1219b052544e92cc  ./INVENTORY.txt
+a7d9d2f2933db34062dcced530cb8b936043e43b406ab7df2a3fa752eb34dbcd  ./README.md
+2e620ec370ca7bf310e7f15fb545c00b1dfe0133bcca55c844552d613e33db03  ./SHA256SUMS
 ee2b1b5fa40923127b228ce89deed426ef8ef70cd2dea7f570e8239da3ef55dd  ./configs/radio-stream-feeder.service
 0aa9d05dde3cf605417ebe3c198e947f7032a6362eb62e913d72ee585aed9746  ./configs/radio-warp-docker-relay.service
 760f896cd3594f932fbf208bddee40874eedd6c2277df4fca48e804723da7ba6  ./configs/radio-watchdog.service
@@ -13,6 +14,7 @@ cdf3ce8d576a41a65da5a6cace0538432d3556784fdb417a933becc86cf9bfda  ./configs/radi
 965d2509cfa703058f28be897590bb3a81cde1a66cb4c20d1f0c946f8f138ca6  ./production/radio-queue-pump.py
 81222bdaded36c7f8e893eaf82a20567738d2793c5d3e6e9f112451f85771b8a  ./production/radio-stream-feeder.py
 910e0dfa6b9fd7c4e37aed7418d4bf05f5896cfc0c2c878fd93459381c77b212  ./production/radio-watchdog.py
+c03bac3775b870ef7f871f49614a9dd488a53d8e5b5bcab9fd126db267c90eeb  ./reports/NIGHTLY_FIX.txt
 40eccaa119ed935ec3843eff52533a50ffae6731f8095837b2b3cdfee0c2b10f  ./reports/export_cookies.py
 7417622ba07c59a53c3f790f27702b5c3561b9ec8d3deb1211a18d8fa528f4c1  ./reports/radio-dispatch.py
 81222bdaded36c7f8e893eaf82a20567738d2793c5d3e6e9f112451f85771b8a  ./reports/radio-stream-feeder.py
@@ -29,4 +31,4 @@ c4c848561d66e9394808e27a53b6a089ca99702796b416fa306196733edfeee3  ./reports/root
 cc31db63428c2f72971bfe6b3fd90d4e5d910effc069627ff7fb23b3b994e4ae  ./tests/test_feeder.py
 3024c58e2ec442b2118ef22f25a6af5972e4c84926051add219b050add5a6ec9  ./tests/test_pump.py
 68cc45607bc50f5fda562123c5558d08bff3682a1c3e2ea0f0c33e1c4cb57535  ./tests/test_pump_retry.py
-4453574df8597176f629dbd16b30aafa4207a57dc5ee97fe59c11432ebc95453  ./ПРОЕКТ.md
+65a81f0e79b184a4c9d317dec70fbff05b8ebecda58b50083685c1790507d396  ./ПРОЕКТ.md
