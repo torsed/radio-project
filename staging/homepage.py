@@ -7383,7 +7383,7 @@ li:last-child{border-bottom:0}
   if(title&&title!==lastTitle){lastTitle=title;setMedia(title)}
   var rem=st.remaining_sec;
   deadline=(typeof rem==="number"&&isFinite(rem))?Date.now()+rem*1000:0;
-  $("timerHint").textContent=deadline?"до конца трека":"время до смены неизвестно";
+  $("timerHint").textContent=deadline?"до конца трека":"потоковый эфир";
   var up=Array.isArray(st.up_next)?st.up_next:[];
   $("upBlock").hidden=up.length===0;
   if(up.length) fillList($("upList"),up.slice(0,5));
