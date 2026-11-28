@@ -5562,8 +5562,9 @@ details summary{cursor:pointer;font-size:15px;color:var(--accent);min-height:28p
    : "показано "+items.length+" · в базе "+data.total;
   var more=$("libMore");
   if(more){more.hidden=!(matched>items.length);more.textContent="Показать ещё "+(matched-items.length)}
-  if(!items.length){$("libList").hidden=true;$("libList").innerHTML="";$("libEmpty").hidden=false;$("libEmpty").textContent="совпадений нет";return}
-  $("libEmpty").hidden=true;$("libList").hidden=false;
+  /* Старый плоский список больше не показываем: медиатека — только таблица папок. */
+  $("libList").hidden=true;$("libList").innerHTML="";$("libEmpty").hidden=true;
+  if(!items.length)return;
   $("libList").innerHTML=items.map(function(x){
    var src=x.source||"folder";
    var badge=src==="youtube"?"YouTube":src==="upload"?"Загрузка":src==="harvester"?"Харвестер":src==="mastered"?"Мастеринг":src==="filebox"?"Файлбокс":"Папка";
