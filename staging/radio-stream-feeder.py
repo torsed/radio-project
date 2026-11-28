@@ -242,7 +242,7 @@ def resolve(job):
     """Return (direct_url, error).  One refresh on failure, then SKIP.
 
     A fresh direct URL is obtained for every track via
-        yt-dlp -J --no-playlist -f bestaudio/best <original url>
+        yt-dlp -J --no-playlist -f 140/bestaudio/best <original url>
     No direct URL is ever accepted or persisted at enqueue time.
     """
     url = str(job.get("url") or "")
@@ -250,7 +250,7 @@ def resolve(job):
         return "", "empty youtube url"
     binary = os.environ.get("HYBRID_TEST_RESOLVER") or ""
     cmd = ([binary] if binary else [sys.executable, "-m", "yt_dlp"]) + [
-        "-J", "--no-playlist", "-f", "bestaudio/best",
+        "-J", "--no-playlist", "-f", "140/bestaudio/best",
     ] + source_flags(url)
     cmd.append(url)
     last_error = ""
@@ -284,29 +284,28 @@ def resolve(job):
                 info = json.loads(out.decode("utf-8", "replace") or "{}")
                 fmt_list = list(info.get("formats", []) or [])
                 chosen = None
-                # Формат 140 исключён: его подписанные URL в продакшене дают 403.
-                # Берём первый доступный аудиоформат, кроме 140.
                 for fmt in fmt_list:
-                    if (str(fmt.get("format_id") or "") != "140"
-                            and fmt.get("url")
-                            and str(fmt.get("acodec") or "") not in ("", "none")
-                            and str(fmt.get("vcodec") or "none") in ("none", "")):
+                    if fmt.get("format_id") == "140" and fmt.get("url"):
                         chosen = fmt
-                        job["_fetch_headers"] = dict(fmt.get("http_headers") or {})
                         break
+                if chosen is None:
+                    # Bandcamp/Audius/Dailymotion/etc. have no YouTube 140.
+                    # Pick the best audio-only direct stream yt-dlp exposed.
+                    for fmt in fmt_list:
+                        if (fmt.get("url")
+                                and str(fmt.get("acodec") or "") not in ("", "none")
+                                and str(fmt.get("vcodec") or "none") in ("none", "")):
+                            chosen = fmt
+                            break
                 if chosen is None:
                     req = list(info.get("requested_downloads", []) or [])
                     for fmt in req:
-                        if (fmt.get("url")
-                                and str(fmt.get("format_id") or "") != "140"
-                                and str(fmt.get("acodec") or "") not in ("", "none")):
+                        if fmt.get("url"):
                             chosen = fmt
-                            job["_fetch_headers"] = dict(fmt.get("http_headers") or {})
                             break
                 if chosen is None:
                     chosen = next((f for f in fmt_list
                                    if f.get("url") and
-                                   str(fmt.get("format_id") or "") != "140" and
                                    str(f.get("acodec") or "") not in ("", "none")),
                                   None)
                 if chosen is None and info.get("url"):
@@ -359,15 +358,12 @@ def skip_job(sid, reason="skipped by request"):
     return True
 
 
-def build_fetch_cmd(job, direct=""):
-    """Потоковый curl по проверенной ссылке: только в память, без файлов."""
-    url = str(direct or "")
-    if not url:
-        return []
-    cmd = ["/usr/bin/curl", "-sSL", "--max-time", "600",
-           "--proxy", "socks5h://172.17.0.1:40000"]
-    for k, v in (job.get("_fetch_headers") or {}).items():
-        cmd += ["-H", "%s: %s" % (k, v)]
+def build_fetch_cmd(job):
+    """yt-dlp → stdout: доступ через тот же proxy/cookie, без файлов на диске."""
+    url = str(job.get("url") or "")
+    cmd = [sys.executable, "-m", "yt_dlp",
+           "--no-playlist", "-f", "140/bestaudio/best",
+           "-o", "-"] + source_flags(url)
     cmd.append(url)
     return cmd
 
@@ -643,7 +639,7 @@ class H(BaseHTTPRequestHandler):
             cmd = build_encoder_cmd(job, direct, use_stdin=needs_fetch)
             fetch = None
             if needs_fetch:
-                fetch = subprocess.Popen(build_fetch_cmd(job, direct), stdout=subprocess.PIPE,
+                fetch = subprocess.Popen(build_fetch_cmd(job), stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE)
             try:
                 proc = subprocess.Popen(cmd, stdin=(fetch.stdout if fetch else None),
@@ -703,9 +699,8 @@ class H(BaseHTTPRequestHandler):
             disconnect = ""
             keepalive_pos = 0
             try:
-                # Metadata must be attached BEFORE the first decoded chunk is
-                # written, otherwise Liquidsoap tags the previous stream.
-                send_yt_meta(job)
+                # Метаданные отправляются строго после START (см. ниже):
+                # ранняя отправка вешала название ещё не начавшегося трека.
                 while True:
                     if skip_ev.is_set():
                         log_skip(job, "skipped by request")
@@ -733,11 +728,17 @@ class H(BaseHTTPRequestHandler):
                     if data is None:
                         break
                     if not started:
+                        # Порядок зафиксирован контрактом: первые РЕАЛЬНЫЕ
+                        # байты аудио -> START -> только теперь метаданные.
+                        # До первого чанка название не отправляем: обрыв,
+                        # skip или ошибка резолвера не должны подменять
+                        # подпись эфира треком, который так и не звучал.
                         started = True
                         write_event("START", job, error="",
                                     title=str(job.get("title") or ""),
                                     artist=str(job.get("artist") or ""),
                                     bounded=TEST_SEC or "full")
+                        send_yt_meta(job)
                     self.wfile.write(data)
                     sent += len(data)
                     if RATE > 0:
