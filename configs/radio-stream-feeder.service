@@ -1,0 +1,36 @@
+[Unit]
+Description=Hybrid YouTube request stream feeder (loopback MP3 stream)
+Documentation=file:///home/hermes/share/youtube-hybrid-staging/20261128-133500/staging/radio-stream-feeder.py
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=avoska
+Group=avoska
+WorkingDirectory=/home/hermes/share/youtube-hybrid-staging/20261128-133500/staging
+Environment=HYBRID_BIND_HOST=127.0.0.1
+Environment=HYBRID_PORT=18110
+Environment=HYBRID_EVENT_DIR=/var/lib/avoska/radio_dj/stream_events
+Environment=HYBRID_COOKIE_FILE=/var/lib/avoska/radio_dj/feeder_cookies.txt
+Environment=HYBRID_LIQ_SOCK=/srv/radio/tmp/liquidsoap.sock
+Environment=PYTHONPATH=/opt/yt-dlp:/opt/yt-dlp-plugins
+Environment=YTDLP_BIN=/home/hermes/.local/bin/yt-dlp
+Environment=FFMPEG_BIN=/usr/bin/ffmpeg
+Environment=HYBRID_MAX_BUFFER=16
+ExecStart=/usr/bin/python3 /home/hermes/share/youtube-hybrid-staging/20261128-133500/staging/radio-stream-feeder.py
+Restart=on-failure
+RestartSec=2
+MemoryHigh=192M
+MemoryMax=256M
+TasksMax=64
+NoNewPrivileges=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Слушает ТОЛЬКО 127.0.0.1:18110 (HYBRID_BIND_HOST в коде); наружу не Listen.
+# Заявкам запрещено писать в каталог музыки авторотации.
+ReadOnlyPaths=/srv/radio/music
+ReadWritePaths=/var/lib/avoska/radio_dj/stream_events
+
+[Install]
+WantedBy=multi-user.target

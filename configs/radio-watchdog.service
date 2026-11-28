@@ -1,0 +1,8 @@
+[Unit]
+Description=Liquidsoap external watchdog
+After=liquidsoap.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/sbin/radio-watchdog.py

@@ -1,0 +1,12 @@
+[Unit]
+Description=WARP SOCKS relay for Docker POT provider (radio)
+After=network.target docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/socat TCP-LISTEN:40000,bind=172.17.0.1,reuseaddr,fork TCP:127.0.0.1:40000
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
