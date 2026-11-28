@@ -1559,10 +1559,21 @@ def process_one(req, rid):
 
     downloaded_path = ""
     if url:
-        # Явная YouTube-ссылка: в очередь уходит исходная ссылка и video_id.
-        # Ни закачки, ни yt-dlp -J, ни прямой временной ссылки, ни симлинков,
-        # ни валидации/нормализации на этом этапе НЕТ.
-        log("direct youtube url (queue-only): " + url[:120])
+        # Явная YouTube-ссылка: проверяем доступность аудио ДО постановки
+        # в очередь (yt-dlp --simulate, без закачки). YouTube сейчас массово
+        # режет извлечение bot-check'ом: заявка часами висела «ждёт
+        # обработки», а падала уже на воспроизведении. Честный отказ сразу,
+        # с подсказкой рабочих источников.
+        log("direct youtube url: " + url[:120])
+        if not stream_candidate_playable(url):
+            log("direct youtube rejected (bot-check/unavailable): " + url[:120])
+            write_result(result_obj(
+                ok=False,
+                err="ютуб сейчас не отдаёт аудио (антибот-блокировка); "
+                    "дай ссылку с rutube/peertube или название текстом",
+                title="YouTube"),
+                rid)
+            return
         m = YOUTUBE_RE.search(url)
         video_id = m.group(1) if m else ""
         yt_title = str(req.get("title") or "").strip()
