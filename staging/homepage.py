@@ -4626,6 +4626,24 @@ input::placeholder{color:var(--muted)}
  margin-left:8px;padding:2px 8px;border-radius:999px;border:1px solid var(--line2);
  background:var(--panel);color:var(--muted);font-size:12px;line-height:1.2;white-space:nowrap}
 .libtag::before{content:"✓";font-size:11px;color:var(--muted)}
+/* Total Commander-style library table */
+.lib-tree{width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}
+.lib-tree th,.lib-tree td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-tree th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em;position:sticky;top:0;background:var(--panel);z-index:1}
+.lib-tree td.name{white-space:normal;overflow-wrap:anywhere}
+.lib-tree tr{cursor:pointer}
+.lib-tree tbody tr:hover{background:var(--line2)}
+.lib-tree tr.is-dir td.name{font-weight:650}
+.lib-tree tr.is-playing td.name{color:var(--ok);font-weight:650}
+.lib-tree tr.is-queued td.name{color:var(--accent)}
+.lib-tree tr.selected{outline:1px solid var(--accent);outline-offset:-1px}
+.lib-tree .cell-type{color:var(--dim)}
+.lib-tree .cell-num{font-variant-numeric:tabular-nums;color:var(--dim)}
+.lib-pathbar{display:flex;align-items:center;gap:8px;margin:6px 0 10px;flex-wrap:wrap}
+.lib-pathbar .crumb{font-family:ui-monospace,monospace;font-size:13px;color:var(--dim);overflow-wrap:anywhere;min-width:0}
+.lib-pathbar .btn{min-height:34px;padding:5px 10px}
+.lib-actions{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px}
+@media(max-width:767px){.lib-tree th:nth-child(3),.lib-tree td:nth-child(3),.lib-tree th:nth-child(4),.lib-tree td:nth-child(4){display:none}.lib-tree{font-size:13px}}
 html{scrollbar-width:thin;scrollbar-color:var(--line2) var(--bg)}
 html::-webkit-scrollbar{width:10px}
 html::-webkit-scrollbar-track{background:var(--bg)}
@@ -4984,6 +5002,9 @@ details summary{cursor:pointer;font-size:15px;color:var(--accent);min-height:28p
    </div>
    <span class="msg" id="upMsg" role="status" aria-live="polite" hidden></span>
   </div>
+  <div class="lib-pathbar"><button class="btn ghost" id="libUp" type="button" onclick="libGoUp()">↑ Выше</button><span class="crumb" id="libPath">/srv/radio/music</span></div>
+  <div class="lib-actions"><button class="btn" id="libRandom" type="button" onclick="libRandom()">Случайное воспроизведение</button><button class="btn ghost" id="libRefresh" type="button" onclick="libReload()">Обновить</button></div>
+  <table class="lib-tree" id="libTree"><thead><tr><th style="width:44%">Название</th><th style="width:12%">Тип</th><th style="width:14%">Длительность</th><th style="width:14%">Размер</th><th style="width:16%">Очередь</th></tr></thead><tbody id="libTreeBody"></tbody></table>
   <div class="lib-status"><span class="dim small" id="libFound">—</span><button class="btn ghost" id="libMore" type="button" onclick="libMore()" hidden>Показать ещё</button></div>
   <ul class="list lib-grid" id="libList" hidden></ul>
   <div class="file-list-note" id="libEmpty">введите запрос или листайте первые совпадения</div>
@@ -5064,6 +5085,7 @@ details summary{cursor:pointer;font-size:15px;color:var(--accent);min-height:28p
    })
    .finally(function(){clearTimeout(timer)});
  }
+ var lastQueue=null;
  function api(p,opt){return request(p,opt,20000)}
  function errText(e){return e&&e.message?e.message:"ошибка"}
 
@@ -5281,6 +5303,8 @@ details summary{cursor:pointer;font-size:15px;color:var(--accent);min-height:28p
                    handing_unknown:"проверяется",playing:"воспроизводится",
                    done:"завершено",error:"ошибка"};
  function renderQueue(q){
+  lastQueue=q;
+  if($("libTreeBody")&&libPath)libLoadTree(libPath);
   var all=q.managed||[];
   var mg=all.filter(function(it){return ["pending","claiming","handing","handing_unknown","playing","error"].indexOf(it.state)>=0});
   var done=all.filter(function(it){return it.state==="done"});
@@ -5432,7 +5456,90 @@ details summary{cursor:pointer;font-size:15px;color:var(--accent);min-height:28p
  $("upFile").addEventListener("change",function(){var f=this.files[0],t=$("upFileText");if(t)t.textContent=f?f.name:"Выбрать файл"});
 
  var libTimer=null,libSeq=0,libSource="all",libLimit=200;
+ var libPath="",libSelected=null;
  function libEsc(value){var d=document.createElement("div");d.textContent=value||"";return d.innerHTML}
+ function libFmtDur(v){if(v===null||v===undefined||v==="")return "—";
+  var n=Number(v);if(!isFinite(n)||n<0)return "—";n=Math.floor(n);
+  var h=Math.floor(n/3600),m=Math.floor((n%3600)/60),sec=n%60;
+  return (h?String(h)+":":"")+String(m).padStart(h?2:1,"0")+":"+String(sec).padStart(2,"0")}
+ function libFmtSize(v){if(v===null||v===undefined||v==="")return "—";
+  var n=Number(v);if(!isFinite(n)||n<0)return "—";
+  if(n<1024)return n+" B";if(n<1024*1024)return (n/1024).toFixed(1)+" KB";
+  return (n/1024/1024).toFixed(1)+" MB"}
+ function libQueueMap(){
+  var map={};
+  var q=lastQueue||null;
+  if(q&&Array.isArray(q.managed))q.managed.forEach(function(it){
+   var k=String(it.uri||"");if(!k)return;
+   var st=String(it.state||"");
+   if(st==="done"||st==="error")return;
+   map[k]=st==="playing"?"играет":"в очереди";
+  });
+  return map;
+ }
+ function libReload(){libLoadTree(libPath)}
+ function libGoUp(){libLoadTree(libUpPath(libPath))}
+ function libUpPath(p){p=String(p||"");if(!p)return null;
+  if(p==="filebox:")return "";
+  var parts=p.split(":"),tail=parts.pop(),sl=tail.split("/");sl.pop();
+  var up=sl.join("/");return parts.length?(parts.join(":")+":"+up):up}
+ function libLoadTree(path){
+  path=path||"";libPath=path;libSelected=null;
+  var seq=++libSeq;
+  request("/api/dj/library/tree?path="+encodeURIComponent(path),null,20000)
+   .then(function(data){
+    if(seq!==libSeq)return;
+    if(data&&data.error){notify(data.error,"error");return}
+    libRenderTree(data||{items:[]});
+   })
+   .catch(function(e){notify("Не удалось загрузить медиатеку: "+errText(e),"error")});
+ }
+ function libRenderTree(data){
+  var items=data.items||[],qmap=libQueueMap();
+  var pb=$("libPath");if(pb)pb.textContent=libPath?"Медиатека / "+libPath:"Медиатека / корень";
+  var up=$("libUp");if(up)up.disabled=!libPath;
+  var body=$("libTreeBody");if(!body)return;
+  var found=$("libFound");if(found)found.textContent=(data.counts?("папок: "+data.counts.dirs+", файлов: "+data.counts.files):items.length+" записей");
+  if(!items.length){body.innerHTML='<tr><td colspan="5">пусто</td></tr>';return}
+  body.innerHTML=items.map(function(x,i){
+   var dir=x.type==="dir",qs=qmap[String(x.uri||"")]||"";
+   var cls=dir?"is-dir":"", state="—";
+   if(qs==="играет"){cls+=" is-playing";state="играет"}
+   else if(qs){cls+=" is-queued";state="в очереди"}
+   var icon=dir?"📁":"♫";
+   return '<tr data-i="'+i+'" class="'+cls+'" title="'+libEsc(x.path)+'">'+
+    '<td class="name">'+icon+' '+libEsc(x.name)+'</td>'+
+    '<td class="cell-type">'+(dir?"папка":"аудио")+'</td>'+
+    '<td class="cell-num">'+(dir?"—":libFmtDur(x.duration))+'</td>'+
+    '<td class="cell-num">'+(dir?"—":libFmtSize(x.size))+'</td>'+
+    '<td>'+(state==="—"?"<span class=dim>—</span>":'<span class="libtag">'+state+'</span>')+'</td></tr>';
+  }).join("");
+  Array.prototype.forEach.call(body.querySelectorAll("tr[data-i]"),function(tr){
+   tr.onclick=function(){
+    var x=items[Number(this.getAttribute("data-i"))];if(!x)return;
+    Array.prototype.forEach.call(body.querySelectorAll("tr"),function(t){t.classList.remove("selected")});
+    this.classList.add("selected");libSelected=x;
+    if(x.type==="dir"){libLoadTree(x.path);return}
+    addToQueue(x.uri,this.querySelector("td.name"),x.name);
+   };
+  });
+ }
+ function libRandom(){
+  request("/api/dj/library/tree?path="+encodeURIComponent(libPath),null,20000)
+   .then(function(data){
+    var qm=libQueueMap();
+    var files=(data.items||[]).filter(function(x){
+     return x.type==="file"&&x.uri&&!qm[String(x.uri)];
+    });
+    if(!files.length){notify("В этой папке нет свободных аудиофайлов","warn");return}
+    var pick=files[Math.floor(Math.random()*files.length)];
+    libSelected=pick;
+    addToQueue(pick.uri,null,pick.name);
+    notify("Случайный трек: "+pick.name,"info");
+   })
+   .catch(function(e){notify("Не удалось выбрать случайный трек: "+errText(e),"error")});
+ }
+ window.libReload=libReload;window.libGoUp=libGoUp;window.libRandom=libRandom;
  /* Показываем медиатеку порциями: в базе больше тысячи файлов, а полный
     список раздувал DOM до тысячи с лишним узлов и подтормаживал пульт. */
  function libMore(){libLimit+=200;libSearch()}
@@ -7073,6 +7180,72 @@ def library_search(q, source=None, sort=None, limit=None):
             "sources": list(LIBRARY_SOURCES)}
 
 
+def library_tree(path=""):
+    """Постраничное содержимое одной папки медиатеки.
+
+    Возвращает папки и аудиофайлы с размером/длительностью. Длительность
+    читается локально из тега mutagen, без загрузки файла целиком.
+    """
+    import urllib.parse
+    raw = str(path or "").replace("\\", "/").strip("/")
+    roots = [(LIBRARY_ROOT, ""), (FILEBOX_MUSIC_ROOT, "filebox:")]
+    target = None
+    prefix = ""
+    for root, pre in roots:
+        if pre and raw.startswith(pre):
+            target = root / raw[len(pre):]
+            prefix = pre
+            break
+    if target is None:
+        target = LIBRARY_ROOT / raw
+    try:
+        base = target.resolve()
+    except Exception:
+        base = target
+    if not str(base).startswith(str(LIBRARY_ROOT)) and not str(base).startswith(str(FILEBOX_MUSIC_ROOT)):
+        return {"error": "вне медиатеки", "path": raw, "parent": "", "items": []}
+    parent = ""
+    if pre == "filebox:":
+        rest = raw[len("filebox:"):]
+        if "/" in rest:
+            parent = "filebox:" + rest.rsplit("/", 1)[0]
+        else:
+            parent = "filebox:" if rest else ""
+    else:
+        parent = raw.rsplit("/", 1)[0] if "/" in raw else ""
+    dirs, files = [], []
+    try:
+        with os.scandir(str(base)) as it:
+            for ent in it:
+                try:
+                    if ent.is_dir(follow_symlinks=True):
+                        rel = ((raw + "/" if raw and not raw.endswith(":") else raw) + ent.name) if raw else ((prefix + ent.name) if prefix else ent.name)
+                        dirs.append({"name": ent.name, "path": rel, "type": "dir",
+                                     "duration": None, "size": None, "uri": ""})
+                    elif ent.is_file() and Path(ent.name).suffix.lower() in LIBRARY_EXTS:
+                        rel = ((raw + "/" if raw and not raw.endswith(":") else raw) + ent.name) if raw else ((prefix + ent.name) if prefix else ent.name)
+                        st = ent.stat()
+                        dur = None
+                        try:
+                            from mutagen import File as _MFile
+                            mf = _MFile(ent.path)
+                            if mf and mf.info and getattr(mf.info, "length", None):
+                                dur = round(float(mf.info.length), 1)
+                        except Exception:
+                            dur = None
+                        files.append({"name": clean_track_title(ent.name), "path": rel,
+                                      "type": "file", "duration": dur, "size": st.st_size,
+                                      "uri": str(ent.path), "source": library_source(rel)})
+                except OSError:
+                    continue
+    except OSError:
+        return {"error": "папка недоступна", "path": raw, "parent": "", "items": []}
+    dirs.sort(key=lambda x: x["name"].lower())
+    files.sort(key=lambda x: x["name"].lower())
+    return {"path": raw, "parent": parent, "items": dirs + files,
+            "counts": {"dirs": len(dirs), "files": len(files)}}
+
+
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 
 
@@ -7745,6 +7918,14 @@ class Handler(BaseHTTPRequestHandler):
             sort = query.get("sort", [""])[0]
             limit = query.get("limit", [""])[0]
             return self._send_json(library_search(q, source=source, sort=sort, limit=limit))
+        if path == "/api/dj/library/tree":
+            if not self._authed():
+                self.send_response(401); self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close"); self.end_headers(); return
+            import urllib.parse
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            fp = query.get("path", [""])[0]
+            return self._send_json(library_tree(fp))
         if path == "/api/dj/request/status":
             if not self._authed():
                 self.send_response(401); self.send_header("Content-Length", "0")

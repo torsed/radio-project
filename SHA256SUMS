@@ -23,8 +23,8 @@ c03bac3775b870ef7f871f49614a9dd488a53d8e5b5bcab9fd126db267c90eeb  ./reports/NIGH
 5450364392dfba35b309637cf3160a2bd295406ffe654443fe7dc2d2ecbf4cef  ./reports/root_install.sh
 3e400d412028f727d902e6ff531d4ec1361a9ee291dba2cf11a0c6d1c02b9eee  ./reports/root_preflight.sh
 c4c848561d66e9394808e27a53b6a089ca99702796b416fa306196733edfeee3  ./reports/root_rollback.sh
-5c2d2802b6865812f8b954dc116faf7bcdd4707b05f019bdb4ac76b9c77d8117  ./staging/__pycache__/homepage.cpython-313.pyc
-c8e9a5a50d4b035cd5957a0a8fb2d03b0c0c80d8939474cbe39d3913436469e7  ./staging/homepage.py
+0b786a18b1cdc2d59ffc75b6bb47eb125a7c66516013fb4db49ab204faf42059  ./staging/__pycache__/homepage.cpython-313.pyc
+cc01794bc9595e89425d9b3546b975c0b79df9ffd78db6b76541463ddc1c051a  ./staging/homepage.py
 7417622ba07c59a53c3f790f27702b5c3561b9ec8d3deb1211a18d8fa528f4c1  ./staging/radio-dispatch.py
 965d2509cfa703058f28be897590bb3a81cde1a66cb4c20d1f0c946f8f138ca6  ./staging/radio-queue-pump.py
 85b2fde4415f6538ab7695db74bca29fcd68b515652b3b47783cea2882e903f1  ./staging/radio-stream-feeder.py
@@ -32,4 +32,4 @@ c8e9a5a50d4b035cd5957a0a8fb2d03b0c0c80d8939474cbe39d3913436469e7  ./staging/home
 cc31db63428c2f72971bfe6b3fd90d4e5d910effc069627ff7fb23b3b994e4ae  ./tests/test_feeder.py
 3024c58e2ec442b2118ef22f25a6af5972e4c84926051add219b050add5a6ec9  ./tests/test_pump.py
 68cc45607bc50f5fda562123c5558d08bff3682a1c3e2ea0f0c33e1c4cb57535  ./tests/test_pump_retry.py
-7c9f675bd073d8af5f9a90d780aabe66e0c92fb2505a65981869eb63a61af8bb  ./ПРОЕКТ.md
+2f286e024acf778ea1c87dc8e65a8e39aab89b03b4038c1d5991da029f5d74b2  ./ПРОЕКТ.md
