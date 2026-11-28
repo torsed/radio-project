@@ -728,18 +728,21 @@ class H(BaseHTTPRequestHandler):
                     if data is None:
                         break
                     if not started:
-                        # Порядок зафиксирован контрактом: первые РЕАЛЬНЫЕ
-                        # байты аудио -> START -> только теперь метаданные.
-                        # До первого чанка название не отправляем: обрыв,
-                        # skip или ошибка резолвера не должны подменять
-                        # подпись эфира треком, который так и не звучал.
+                        # Порядок зафиксирован контрактом: непустой чанк ->
+                        # УСПЕШНАЯ запись клиенту -> START -> метаданные.
+                        # Пока чанк не передан, старт не фиксируем и
+                        # название не отправляем: обрыв записи, skip или
+                        # ошибка резолвера не должны подменять подпись
+                        # эфира треком, который так и не звучал.
+                        self.wfile.write(data)
                         started = True
                         write_event("START", job, error="",
                                     title=str(job.get("title") or ""),
                                     artist=str(job.get("artist") or ""),
                                     bounded=TEST_SEC or "full")
                         send_yt_meta(job)
-                    self.wfile.write(data)
+                    else:
+                        self.wfile.write(data)
                     sent += len(data)
                     if RATE > 0:
                         time.sleep(len(data) / float(RATE))
