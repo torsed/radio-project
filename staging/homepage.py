@@ -4628,7 +4628,8 @@ input::placeholder{color:var(--muted)}
 .libtag::before{content:"✓";font-size:11px;color:var(--muted)}
 /* Total Commander-style library table */
 .lib-tree{width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}
-.lib-tree th,.lib-tree td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-tree th,.lib-tree td{padding:3px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-tree{font-size:13px}
 .lib-tree th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em;position:sticky;top:0;background:var(--panel);z-index:1}
 .lib-tree td.name{white-space:normal;overflow-wrap:anywhere}
 .lib-tree tr{cursor:pointer}
@@ -7188,7 +7189,7 @@ def library_tree(path=""):
     """
     import urllib.parse
     raw = str(path or "").replace("\\", "/").strip("/")
-    roots = [(LIBRARY_ROOT, ""), (FILEBOX_MUSIC_ROOT, "filebox:")]
+    roots = [(FILEBOX_MUSIC_ROOT, ""), (LIBRARY_ROOT, "radio:")]
     target = None
     prefix = ""
     for root, pre in roots:
@@ -7197,7 +7198,7 @@ def library_tree(path=""):
             prefix = pre
             break
     if target is None:
-        target = LIBRARY_ROOT / raw
+        target = FILEBOX_MUSIC_ROOT / raw
     try:
         base = target.resolve()
     except Exception:
@@ -7205,12 +7206,9 @@ def library_tree(path=""):
     if not str(base).startswith(str(LIBRARY_ROOT)) and not str(base).startswith(str(FILEBOX_MUSIC_ROOT)):
         return {"error": "вне медиатеки", "path": raw, "parent": "", "items": []}
     parent = ""
-    if pre == "filebox:":
-        rest = raw[len("filebox:"):]
-        if "/" in rest:
-            parent = "filebox:" + rest.rsplit("/", 1)[0]
-        else:
-            parent = "filebox:" if rest else ""
+    if pre == "radio:":
+        rest = raw[len("radio:"):]
+        parent = "radio:" + rest.rsplit("/", 1)[0] if "/" in rest else ""
     else:
         parent = raw.rsplit("/", 1)[0] if "/" in raw else ""
     dirs, files = [], []
