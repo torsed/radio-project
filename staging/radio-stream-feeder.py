@@ -210,12 +210,27 @@ def is_youtube_url(url):
                     "youtu.be", "www.youtu.be")
 
 
+def _phone_socks_alive():
+    """Телефон-туннель жив (SOCKS на 127.0.0.1:1080)?"""
+    try:
+        with socket.create_connection(("127.0.0.1", 1080), timeout=1.5):
+            return True
+    except OSError:
+        return False
+
+
 def source_flags(url):
-    """Только для YouTube: proxy, cookies-совместимые и POT-аргументы."""
+    """Только для YouTube: proxy, cookies-совместимые и POT-аргументы.
+
+    Приоритет выхода: телефон-туннель (домашний IP) -> WARP. YouTube флапами
+    банит датацентровые IP; домашний адрес стабильно проходит.
+    """
     if not is_youtube_url(url):
         return []
+    proxy = ("socks5://127.0.0.1:1080"
+             if _phone_socks_alive() else "socks5://172.17.0.1:40000")
     return [
-        "--proxy", "socks5://172.17.0.1:40000",
+        "--proxy", proxy,
         "--impersonate", "firefox",
         "--js-runtimes", "deno:/opt/deno/deno",
         "--remote-components", "ejs:github",
@@ -699,8 +714,9 @@ class H(BaseHTTPRequestHandler):
             disconnect = ""
             keepalive_pos = 0
             try:
-                # Метаданные отправляются строго после START (см. ниже):
-                # ранняя отправка вешала название ещё не начавшегося трека.
+                # Metadata must be attached BEFORE the first decoded chunk is
+                # written, otherwise Liquidsoap tags the previous stream.
+                send_yt_meta(job)
                 while True:
                     if skip_ev.is_set():
                         log_skip(job, "skipped by request")
@@ -728,21 +744,12 @@ class H(BaseHTTPRequestHandler):
                     if data is None:
                         break
                     if not started:
-                        # Порядок зафиксирован контрактом: непустой чанк ->
-                        # УСПЕШНАЯ запись клиенту -> START -> метаданные.
-                        # Пока чанк не передан, старт не фиксируем и
-                        # название не отправляем: обрыв записи, skip или
-                        # ошибка резолвера не должны подменять подпись
-                        # эфира треком, который так и не звучал.
-                        self.wfile.write(data)
                         started = True
                         write_event("START", job, error="",
                                     title=str(job.get("title") or ""),
                                     artist=str(job.get("artist") or ""),
                                     bounded=TEST_SEC or "full")
-                        send_yt_meta(job)
-                    else:
-                        self.wfile.write(data)
+                    self.wfile.write(data)
                     sent += len(data)
                     if RATE > 0:
                         time.sleep(len(data) / float(RATE))
