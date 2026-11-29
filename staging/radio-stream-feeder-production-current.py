@@ -558,8 +558,9 @@ class H(BaseHTTPRequestHandler):
             with lock:
                 ready = bool(jobs) or current is not None
             if not ready:
-                # 5XX заставляет Liquidsoap решить "Decoding failed" и
-                # отключиться от input.http. Держим соединение тишиной.
+                # 5XX = "Decoding failed" у Liquidsoap. Отдаём 200 + короткую
+                # тишину и затемNormally завершаем ответ: fallback переключится
+                # на lib. Connection: close уже выставлен ниже.
                 pass
             self.send_response(200)
             self.send_header("Content-Type", "audio/mpeg")
@@ -569,6 +570,12 @@ class H(BaseHTTPRequestHandler):
             self.send_header("icy-br", "128")
             self.send_header("icy-metaint", "0")
             self.end_headers()
+            with lock:
+                have_job = bool(jobs) or current is not None
+            if not have_job:
+                # Короткая тишина вместо 503, затем конец HTTP-ответа.
+                self._write_silence(0.5)
+                return
             self._stream()
         except (BrokenPipeError, ConnectionResetError):
             pass                                  # client gone: no ERROR, no SKIP
@@ -618,9 +625,9 @@ class H(BaseHTTPRequestHandler):
                     job = current
                     fresh = False
             if job is None:
-                # Вместо return — тишина в том же HTTP-ответе.
-                self._write_silence(0.25)
-                continue
+                # Заявки больше нет: корректно завершить HTTP-поток,
+                # чтобы fallback в Liquidsoap ушёл на обычную ротацию lib.
+                return
             if fresh:
                 write_event("RESOLVING", job, error="", state="resolving")
 
