@@ -570,12 +570,9 @@ class H(BaseHTTPRequestHandler):
             self.send_header("icy-br", "128")
             self.send_header("icy-metaint", "0")
             self.end_headers()
-            with lock:
-                have_job = bool(jobs) or current is not None
-            if not have_job:
-                # Короткая тишина вместо 503, затем конец HTTP-ответа.
-                self._write_silence(0.5)
-                return
+            # При пустой очереди остаёмся в этом HTTP-соединении, но не
+            # пишем байты: input.http висит в "starting", fallback спокойно
+            # играет lib. Никакой короткой тишины и закрытия соединения.
             self._stream()
         except (BrokenPipeError, ConnectionResetError):
             pass                                  # client gone: no ERROR, no SKIP
@@ -625,9 +622,10 @@ class H(BaseHTTPRequestHandler):
                     job = current
                     fresh = False
             if job is None:
-                # Заявки больше нет: корректно завершить HTTP-поток,
-                # чтобы fallback в Liquidsoap ушёл на обычную ротацию lib.
-                return
+                # Нет заявки — соединение держим открытым без записи байтов.
+                # Liquidsoap видит источник в "starting" и берёт звук из lib.
+                time.sleep(0.25)
+                continue
             if fresh:
                 write_event("RESOLVING", job, error="", state="resolving")
 
