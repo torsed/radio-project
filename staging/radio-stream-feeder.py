@@ -270,11 +270,25 @@ def resolve(job):
     cmd.append(url)
     last_error = ""
 
-    for _attempt in (1, 2):
+    for attempt_no in (1, 2):
         if job.get("_skip") and job["_skip"].is_set():
             return "", "skipped"
+        # Вторая попытка — через альтернативный канал: если ПК-туннель
+        # подзавис, WARP может отдать URL, и наоборот.
+        attempt_cmd = list(cmd)
+        if attempt_no == 2 and is_youtube_url(url):
+            attempt_cmd = [
+                "--proxy" if x == "--proxy" else x
+                for x in attempt_cmd
+            ]
+            i = attempt_cmd.index("--proxy")
+            attempt_cmd[i + 1] = (
+                "socks5://172.17.0.1:40000"
+                if "--proxy" in cmd and "127.0.0.1:1080" in cmd[i + 1]
+                else "socks5://127.0.0.1:1080"
+            )
         try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+            proc = subprocess.Popen(attempt_cmd, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE)
             with lock:
                 job["_resolve_proc"] = proc
