@@ -558,9 +558,8 @@ class H(BaseHTTPRequestHandler):
             with lock:
                 ready = bool(jobs) or current is not None
             if not ready:
-                # 5XX = "Decoding failed" у Liquidsoap. Отдаём 200 + короткую
-                # тишину и затемNormally завершаем ответ: fallback переключится
-                # на lib. Connection: close уже выставлен ниже.
+                # 5XX = "Decoding failed" у Liquidsoap. Отдаём 200 и держим
+                # соединение открытым без данных — fallback играет из lib.
                 pass
             self.send_response(200)
             self.send_header("Content-Type", "audio/mpeg")
