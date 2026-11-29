@@ -641,24 +641,33 @@ class H(BaseHTTPRequestHandler):
 
             worker = threading.Thread(target=_resolve_async, daemon=True)
             worker.start()
-            while worker.is_alive():
-                if skip_ev.is_set():
-                    break
-                if SILENCE:
-                    self._write_silence(0.25)
-                else:
-                    time.sleep(0.25)
-            worker.join(timeout=1)
-            direct = str(result.get("direct") or "")
-            err = str(result.get("err") or "")
+            # Резолв нужен только как проверка доступности: реальный звук
+            # всё равно идёт из build_fetch_cmd (yt-dlp -o -). Раньше ждали
+            # полного -J (до 90с + ретрай), и заявка умирала по таймауту
+            # ещё до того, как начинался сам поток. 15 сек максимум.
+            worker.join(timeout=15)
+            if worker.is_alive():
+                log("resolve probe slow (>15s), starting stream anyway")
+                direct = "probe-pending"
+                err = ""
+            else:
+                direct = str(result.get("direct") or "")
+                err = str(result.get("err") or "")
             if skip_ev.is_set():
                 log_skip(job, "skipped by request")
                 with lock:
                     current = None
                 continue
             if not direct:
-                log_skip(job, err or "resolver error")
-                set_state(job, "error")
+                if is_youtube_url(str(job.get("url") or "")):
+                    # Для YouTube -J может упираться в bot-check, но сам
+                    # yt-dlp -o - через тот же прокси часто работает.
+                    # Не отказываем, пока не попробовали реальный поток.
+                    direct = "probe-unavailable"
+                    err = ""
+                else:
+                    log_skip(job, err or "resolver error")
+                    set_state(job, "error")
                 with lock:
                     current = None
                 continue
