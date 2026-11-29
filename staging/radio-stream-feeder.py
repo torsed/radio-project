@@ -647,7 +647,7 @@ class H(BaseHTTPRequestHandler):
             # ещё до того, как начинался сам поток. 15 сек максимум.
             worker.join(timeout=15)
             if worker.is_alive():
-                log("resolve probe slow (>15s), starting stream anyway")
+                pass  # probe medlen, no log helper in feeder
                 direct = "probe-pending"
                 err = ""
             else:
