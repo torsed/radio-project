@@ -61,6 +61,9 @@ class BodyTooLarge(Exception):
     """POST Content-Length exceeds MAX_BODY."""
 
 
+ID3_MODE = os.getenv("HYBRID_METADATA_MODE") == "id3"
+
+
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
@@ -152,8 +155,8 @@ def meta_token(value):
 def send_yt_meta(job):
     """Send `yt.meta <title> <artist>` to the Liquidsoap control socket.
 
-    Called for every freshly resolved track before its first decoded chunk is
-    written, so insert_metadata lands on the right stream.  Never raises;
+    Called only after writing the first encoded chunk to the consumer.
+    This is not a playback confirmation from Liquidsoap. Never raises;
     emits META_SENT / META_ERROR through the event writer.
     """
     path = os.environ.get("HYBRID_LIQ_SOCK") or LIQ_SOCK
@@ -356,7 +359,7 @@ def resolve(job):
     return "", last_error or "resolver error"
 
 
-def skip_job(sid, reason="skipped by request"):
+def skip_job(sid, reason="skipped by request", queued_only=False):
     """Skip a queued or currently playing job with this stream_id."""
     proc = None
     with lock:
@@ -370,7 +373,7 @@ def skip_job(sid, reason="skipped by request"):
             states[sid] = "error"
             target["_skip"].set()
             write_target = target
-        elif current is not None and str(current.get("stream_id")) == sid:
+        elif not queued_only and current is not None and str(current.get("stream_id")) == sid:
             write_target = current
             states[sid] = "error"
             current["_skip"].set()
@@ -397,7 +400,7 @@ def build_fetch_cmd(job):
     return cmd
 
 
-def build_encoder_cmd(job, direct, use_stdin=True):
+def build_encoder_cmd(job, direct, use_stdin=True, intro=None):
     binary = os.environ.get("HYBRID_TEST_ENCODER") or FFMPEG_BIN
     cmd = [
         binary, "-hide_banner", "-loglevel", "error",
@@ -408,6 +411,9 @@ def build_encoder_cmd(job, direct, use_stdin=True):
         # Dailymotion/Bandcamp/Audius: прямой HLS/аудио URL уже получен,
         # дополнительный yt-dlp не нужен и создавал temp-фрагменты на диске.
         cmd += ["-i", str(direct)]
+    if intro:
+        cmd += ["-i", str(intro), "-filter_complex",
+                "[1:a][0:a]concat=n=2:v=0:a=1[out]", "-map", "[out]"]
     cmd += [
         "-metadata", "title=" + str(job.get("title") or ""),
         "-metadata", "artist=" + str(job.get("artist") or ""),
@@ -491,7 +497,10 @@ class H(BaseHTTPRequestHandler):
             # NB: 'direct'/'direct_url' from the caller are deliberately ignored.
             full = False
             with lock:
-                if len(jobs) >= MAX_JOBS:
+                if sid in states:
+                    # An ACK can be lost even after the consumer took the job.
+                    depth = len(jobs)
+                elif len(jobs) >= MAX_JOBS:
                     full = True
                 else:
                     jobs.append(job)
@@ -503,6 +512,13 @@ class H(BaseHTTPRequestHandler):
                 return
             self._respond({"ok": True, "id": job["id"],
                            "stream_id": sid, "queue": depth})
+            return
+
+        if self.path.split("?", 1)[0] == "/expire":
+            self.close_connection = True
+            sid = (self._q().get("stream_id") or [""])[0]
+            removed = bool(sid) and skip_job(sid, "queue timeout", queued_only=True)
+            self._respond({"expired": removed, "stream_id": sid})
             return
 
         if self.path.split("?", 1)[0] == "/skip":
@@ -672,14 +688,17 @@ class H(BaseHTTPRequestHandler):
                     current = None
                 continue
 
-            set_state(job, "playing")
             needs_fetch = is_youtube_url(str(job.get("url") or ""))
-            cmd = build_encoder_cmd(job, direct, use_stdin=needs_fetch)
+            intro = None
+            if os.environ.get("RADIO_QUEUE_DIR"):
+                from radio_announcements import discard, stream_intro
+                intro = stream_intro(os.environ["RADIO_QUEUE_DIR"], job["stream_id"])
+            cmd = build_encoder_cmd(job, direct, use_stdin=needs_fetch, intro=intro)
             fetch = None
-            if needs_fetch:
-                fetch = subprocess.Popen(build_fetch_cmd(job), stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE)
             try:
+                if needs_fetch:
+                    fetch = subprocess.Popen(build_fetch_cmd(job), stdout=subprocess.PIPE,
+                                             stderr=subprocess.PIPE)
                 proc = subprocess.Popen(cmd, stdin=(fetch.stdout if fetch else None),
                                         stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE)
@@ -689,6 +708,8 @@ class H(BaseHTTPRequestHandler):
                         fetch.terminate()
                     except Exception:
                         pass
+                if intro:
+                    discard(intro)
                 log_skip(job, "ffmpeg spawn: " + type(exc).__name__ + ": " + str(exc)[:200])
                 set_state(job, "error")
                 with lock:
@@ -737,9 +758,6 @@ class H(BaseHTTPRequestHandler):
             disconnect = ""
             keepalive_pos = 0
             try:
-                # Metadata must be attached BEFORE the first decoded chunk is
-                # written, otherwise Liquidsoap tags the previous stream.
-                send_yt_meta(job)
                 while True:
                     if skip_ev.is_set():
                         log_skip(job, "skipped by request")
@@ -752,7 +770,8 @@ class H(BaseHTTPRequestHandler):
                         else:
                             # yt-dlp ещё открывает поток: держим Liquidsoap
                             # тишиной, чтобы не было таймаута до START.
-                            if SILENCE:
+                            # A keepalive MP3 would hide the real ID3 header.
+                            if SILENCE and not ID3_MODE:
                                 chunk = SILENCE[keepalive_pos:keepalive_pos + CHUNK]
                                 if not chunk:
                                     keepalive_pos = 0
@@ -766,13 +785,19 @@ class H(BaseHTTPRequestHandler):
                             continue
                     if data is None:
                         break
+                    if skip_ev.is_set():
+                        log_skip(job, "skipped by request")
+                        break
+                    self.wfile.write(data)
                     if not started:
                         started = True
+                        set_state(job, "playing")
                         write_event("START", job, error="",
                                     title=str(job.get("title") or ""),
                                     artist=str(job.get("artist") or ""),
                                     bounded=TEST_SEC or "full")
-                    self.wfile.write(data)
+                        if not ID3_MODE:
+                            send_yt_meta(job)
                     sent += len(data)
                     if RATE > 0:
                         time.sleep(len(data) / float(RATE))
@@ -799,6 +824,8 @@ class H(BaseHTTPRequestHandler):
                     except Exception:
                         rc = None
                 thread.join(timeout=2)
+                if intro:
+                    discard(intro)
                 if fetch is not None:
                     try:
                         fetch.terminate()
@@ -838,6 +865,9 @@ class H(BaseHTTPRequestHandler):
                     set_state(job, "error")
                 with lock:
                     current = None
+
+            if ID3_MODE:
+                return  # New connection and decoder for the next ID3 header.
 
 
 def main():

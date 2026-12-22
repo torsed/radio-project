@@ -2,7 +2,7 @@
 """Изолированные тесты staging-фидера YouTube-потока.
 
 Запуск: python3 -m unittest discover -s tests -p 'test_feeder.py' -v
-Все временные файлы и stubs живут в tests/_tmp; production не трогается.
+Все временные файлы и stubs живут в tempdir; production не трогается.
 """
 import importlib.util
 import json
@@ -22,9 +22,9 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-STAGING = HERE.parent
+STAGING = HERE.parent / "staging"
 FEEDER = STAGING / "radio-stream-feeder.py"
-TMP_ROOT = HERE / "_tmp"
+TMP_ROOT = Path(tempfile.gettempdir())
 
 RESOLVER = '''import json
 print(json.dumps({
@@ -78,7 +78,7 @@ class FeederTest(unittest.TestCase):
         self.work = Path(tempfile.mkdtemp(prefix="f-", dir=str(TMP_ROOT)))
         self.events = self.work / "events"
         self.events.mkdir(parents=True)
-        # AF_UNIX path limit is 108 bytes; keep this short under tests/_tmp.
+        # AF_UNIX path limit is 108 bytes; keep this short under tempdir.
         self.liq_path = self.work / "s"
         self.liq = StubLiquidsoap(self.liq_path)
         self.pid_file = self.work / "encoder.pid"
@@ -86,6 +86,7 @@ class FeederTest(unittest.TestCase):
         self.saved_env = {}
         overrides = {
             "HYBRID_EVENT_DIR": str(self.events),
+            "HYBRID_METADATA_MODE": "socket",
             "HYBRID_LIQ_SOCK": str(self.liq_path),
             "HYBRID_SILENCE_SEC": "0",
             "HYBRID_RATE": "0",
@@ -153,6 +154,61 @@ class FeederTest(unittest.TestCase):
             return e.code, json.loads(e.read().decode("utf-8", "replace") or "{}")
 
     # ----- tests ---------------------------------------------------------
+    def test_id3_one_response_per_track_without_socket_metadata(self):
+        self.mod.ID3_MODE = True
+        self.mod.MIN_AUDIO_BYTES = 1
+        # A slow response must still start with ID3, not keepalive MP3 frames.
+        self.mod.SILENCE = b"keepalive"
+        self._script("encoder.py", "import sys,time; time.sleep(0.3); "
+                     "sys.stdout.buffer.write(b'ID3' + b'x'*4096)")
+        base = self.start_http()
+        for sid in ("first", "second"):
+            self.assertEqual(self.request(base + "/enqueue", {
+                "url": "http://127.0.0.1/sample", "stream_id": sid, "title": sid
+            })[0], 200)
+        for sid in ("first", "second"):
+            with urllib.request.urlopen(base + "/stream", timeout=5) as response:
+                self.assertEqual(response.read(), b"ID3" + b"x"*4096)
+            self.assertEqual([e["event"] for e in self.event_rows(sid)],
+                             ["RESOLVING", "START", "END"])
+        self.assertEqual(self.liq.lines, [])
+
+    def test_default_metadata_follows_audio_write(self):
+        self.assertFalse(self.mod.ID3_MODE)
+        self.mod.MIN_AUDIO_BYTES = 1
+        self._script("encoder.py", "import sys; sys.stdout.buffer.write(b'x'*4096)")
+        base = self.start_http()
+        sid = "legacy"
+        self.request(base + "/enqueue", {
+            "url": "http://127.0.0.1/sample", "stream_id": sid, "title": "Track A"
+        })
+        written = []
+        lines = self.liq.lines
+
+        class Sink:
+            def write(self, data):
+                written.append((len(data), list(lines)))
+
+        handler = self.mod.H.__new__(self.mod.H)
+        handler.wfile = Sink()
+        handler._stream()
+        self.assertEqual(written[0][1], [])
+        self.assertEqual(len(lines), 1)
+        self.assertEqual([e["event"] for e in self.event_rows(sid)],
+                         ["RESOLVING", "START", "META_SENT", "END"])
+
+    def test_repeat_and_atomic_expiry(self):
+        base = self.start_http()
+        for i in range(100):
+            sid = "test-" + str(i)
+            for _ in range(2):
+                self.assertEqual(self.request(base + "/enqueue", {"url":"local", "stream_id":sid})[0], 200)
+            self.assertEqual(len(self.mod.jobs), 1)
+            self.assertTrue(self.request(base + "/expire?stream_id=" + sid, {})[1]["expired"])
+            self.assertFalse(self.mod.jobs)
+        self.mod.current = {"stream_id":"live"}
+        self.assertFalse(self.request(base + "/expire?stream_id=live", {})[1]["expired"])
+
     def test_a_safe_sid_is_collision_free(self):
         self.assertNotEqual(self.mod.safe_sid("a/b"), self.mod.safe_sid("a_b"))
         self.assertNotEqual(self.mod.safe_sid("a%2Fb"), self.mod.safe_sid("a/b"))
@@ -235,8 +291,8 @@ class FeederTest(unittest.TestCase):
 
         rows = self.event_rows("dc-1")
         kinds = [r["event"] for r in rows]
-        self.assertIn("META_SENT", kinds)
-        self.assertLess(kinds.index("META_SENT"), kinds.index("START"))
+        self.assertNotIn("META_SENT", kinds)
+        self.assertNotIn("START", kinds)
         self.assertEqual(kinds[-1], "SKIP")
         self.assertIn("client disconnect", rows[-1]["error"])
         self.assertEqual(self.mod.states["dc-1"], "error")

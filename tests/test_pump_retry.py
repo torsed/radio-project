@@ -1,20 +1,24 @@
 import os, tempfile, unittest
 from pathlib import Path
 import importlib.util
+import sys
+from unittest.mock import patch
 
-ROOT = Path(tempfile.mkdtemp(prefix='pump-retry-test-'))
-os.environ.update({
+STAGING = Path(__file__).resolve().parents[1] / 'staging'
+TMP = tempfile.TemporaryDirectory(prefix='pump-retry-test-')
+unittest.addModuleCleanup(TMP.cleanup)
+ROOT = Path(TMP.name)
+for folder in ('events', 'results'):
+    (ROOT / folder).mkdir()
+spec = importlib.util.spec_from_file_location('pump_retry', STAGING / 'radio-queue-pump.py')
+m = importlib.util.module_from_spec(spec)
+with patch.object(sys, 'path', [str(STAGING), *sys.path]), patch.dict(os.environ, {
     'BASE': str(ROOT), 'STREAM_EVENT_DIR': str(ROOT / 'events'),
     'SOCK': str(ROOT / 'liq.sock'), 'LOG': str(ROOT / 'pump.log'),
     'RADIO_RES_DIR': str(ROOT / 'results'),
     'RECOVERY_SEC': '0', 'SOCKET_PAUSE': '0', 'FEEDER_TIMEOUT': '0.2',
-})
-for d in ('events', 'results'):
-    (ROOT / d).mkdir(exist_ok=True)
-spec = importlib.util.spec_from_file_location(
-    'pump_retry', '/home/hermes/share/youtube-hybrid-staging/20261128-133500/staging/radio-queue-pump.py')
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+}):
+    spec.loader.exec_module(m)
 
 
 class PumpEventTest(unittest.TestCase):
@@ -43,6 +47,32 @@ class PumpEventTest(unittest.TestCase):
         self.assertEqual(it['state'], 'error')
         self.assertEqual(it['error'], 'stream skipped: bad')
         self.assertEqual(retries, [])
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_same_tick_observes_replacement(self):
+        m.save({"items":[]})
+        cache = m.TickQueue()
+        with patch.object(m, "load", wraps=m.load) as read:
+            for _ in range(100):
+                self.assertEqual(cache.read()["items"], [])
+            self.assertEqual(read.call_count, 1)
+            m.save({"items":[{"id":"DJ"}]})
+            self.assertEqual(cache.read()["items"][0]["id"], "DJ")
+            self.assertEqual(read.call_count, 2)
+
+
+    def test_bad_file_batch(self):
+        bad = ROOT / "bad.mp3"
+        bad.write_bytes(b"not audio")
+        empty = ROOT / "empty.mp3"
+        empty.touch()
+        with patch.dict(os.environ, {"RADIO_PROBE_FFMPEG":"ffmpeg"}), patch.object(
+                m.subprocess, "run", return_value=m.subprocess.CompletedProcess([],1,b"")) as probe:
+            for i in range(100):
+                path = (bad, empty, ROOT / "missing")[i % 3]
+                self.assertTrue(m.local_file_error(str(path)))
+            self.assertEqual(probe.call_count, 34)
 
 
 if __name__ == '__main__':

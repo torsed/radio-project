@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-STAGING = HERE.parent
+STAGING = HERE.parent / "staging"
 DISPATCH = STAGING / "radio-dispatch.py"
 
 URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
@@ -96,6 +96,8 @@ class DispatcherTests(unittest.TestCase):
         self.mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.mod)
         self.mp.setattr(self.mod, "AIR_ROOT", self.air_root)
+        self.mp.setattr(self.mod.shutil, "chown", lambda *a, **kw: None)
+        self.mp.setattr(self.mod, "stream_candidate_playable", lambda url: True)
 
     def queue_items(self):
         p = self.queue_dir / "queue.json"
@@ -106,6 +108,46 @@ class DispatcherTests(unittest.TestCase):
     def result(self, rid):
         p = self.res_dir / (rid + ".json")
         return json.loads(p.read_text(encoding="utf-8"))
+
+    def test_dedup_reload_and_expiry(self):
+        from unittest.mock import patch
+        d = self.mod
+        with patch.object(d.time, "time", return_value=100):
+            self.assertFalse(d.is_duplicate(42, "Song", ""))
+        d._recent_requests.clear()
+        d.ensure_request_dirs()
+        with patch.object(d.time, "time", return_value=109):
+            self.assertTrue(d.is_duplicate(42, "Song", ""))
+            self.assertFalse(d.is_duplicate(43, "Song", ""))
+        with patch.object(d.time, "time", return_value=110):
+            self.assertFalse(d.is_duplicate(42, "Song", ""))
+
+    def test_only_public_request_stores_announcement_name(self):
+        import sys
+        from unittest.mock import patch
+        (self.queue_dir / "announce_requests.json").write_text('{"enabled":true}')
+        with patch.object(sys, "path", [str(STAGING), *sys.path]):
+            for i, flag in enumerate([False, True, None, "0"]):
+                req = dict(uid=i+1, nick="Listener", title="Song", priv=flag, url=URL)
+                self.mod.process_one(req, "req-" + str(i))
+                rows = self.queue_items()
+                self.assertEqual(rows[-1].get("announcement_name"), "Listener" if i == 0 else None)
+                rows[-1]["state"] = "done"
+                self.mod.queue_save({"items": rows})
+
+    def test_booth_origin_and_active_video_duplicate(self):
+        d = self.mod
+        req = {"origin": "pult", "uid": 0, "title": "Song", "url": URL}
+        d.process_one(req, "dj")
+        queued = self.queue_items()
+        self.assertEqual(queued[0]["origin"], "pult")
+        other = d.queue_add(URL, request_id="other", kind="youtube", video_id=VIDEO_ID)
+        self.assertTrue(other["duplicate"])
+        self.assertEqual(other["id"], queued[0]["id"])
+        queued[0]["state"] = "done"
+        d.queue_save({"items": queued})
+        again = d.queue_add(URL, request_id="again", kind="youtube", video_id=VIDEO_ID)
+        self.assertNotEqual(again["id"], queued[0]["id"])
 
     def test_explicit_youtube_url_queues_link_without_download(self):
         calls = forbid(self.mod, self.mp, DOWNLOAD_PATH)
@@ -132,7 +174,8 @@ class DispatcherTests(unittest.TestCase):
         self.assertEqual(URL, item["uri"])
         self.assertEqual("Rick Astley", item["artist"])
         self.assertIn("Never Gonna Give You Up", item["title"])
-        self.assertEqual("youtube:%s:%s" % (VIDEO_ID, rid), item["identity"])
+        self.assertEqual("youtube:" + VIDEO_ID, item["identity"])
+        self.assertEqual("42", item["requester_uid"])
         self.assertEqual(rid, item["request_id"])
         self.assertEqual("pending", item["state"])
         blob = json.dumps(item, ensure_ascii=False).lower()

@@ -333,26 +333,30 @@ def ensure_request_dirs():
     try:
         _recent_requests = json.loads(
             DEDUP_FILE.read_text(encoding="utf-8"))
+        if not isinstance(_recent_requests, dict):
+            _recent_requests = {}
     except Exception:
         _recent_requests = {}
 
 
 def request_key(uid, phrase, url):
-    return (str(uid or "0"), clean_request_text(
-        str(phrase or url or "")).lower()[:160])
+    value = clean_request_text(str(phrase or url or "")).lower()[:160]
+    return json.dumps([str(uid or 0), value], ensure_ascii=False)
 
 
 def is_duplicate(uid, phrase, url):
-    k = request_key(uid, phrase, url)
+    key = request_key(uid, phrase, url)
     now = time.time()
-    last = _recent_requests.get(k, 0)
-    if 0 < now - last < DEDUP_WINDOW_SEC:
+    for old, ts in list(_recent_requests.items()):
+        if not isinstance(ts, (int, float)) or not now - DEDUP_WINDOW_SEC < ts <= now:
+            del _recent_requests[old]
+    if key in _recent_requests:
         return True
-    _recent_requests[k] = now
+    _recent_requests[key] = now
     try:
-        atomic_write(DEDUP_FILE, _recent_requests)
-    except Exception:
-        pass
+        atomic_write(DEDUP_FILE, _recent_requests, mode=0o600)
+    except OSError as exc:
+        log("dedup write failed: " + str(exc)[:100])
     return False
 
 
@@ -1410,12 +1414,13 @@ def queue_add_log(uri, ident, request_id, source, res):
 
 
 def queue_add(uri, title="", request_id="", source="radio-dispatch",
-              kind="", video_id="", artist=""):
+              kind="", video_id="", artist="", requester_uid=0, origin="chat",
+              announcement_name=""):
     """Добавляет заявку в формате dj_q_add из homepage.py.
 
     Старый вызов (uri, title, request_id, source) работает как раньше.
     kind='youtube' — в очередь идёт исходная ссылка без закачки; identity
-    строится как (kind, video_id, request_id). Прямая stream-ссылка не пишется.
+    строится по video_id, если он известен. Прямая stream-ссылка не пишется.
     """
     uri = str(uri or "").strip()
     if len(uri) < 1 or len(uri) > 4096:
@@ -1426,8 +1431,7 @@ def queue_add(uri, title="", request_id="", source="radio-dispatch",
     kind = str(kind or "").strip().lower()
     video_id = str(video_id or "").strip()
     is_youtube = kind == "youtube"
-    # Только YouTube получает новую identity; остальные пути не изменены.
-    ident = ("youtube:%s:%s" % (video_id, rid)) if is_youtube else queue_identity(uri)
+    ident = "youtube:" + video_id if is_youtube and video_id else queue_identity(uri)
     fp = QUEUE_LOCK.open("a+")
     try:
         fcntl.flock(fp.fileno(), fcntl.LOCK_EX)
@@ -1440,8 +1444,9 @@ def queue_add(uri, title="", request_id="", source="radio-dispatch",
                 return res
             existing = str(it.get("identity") or queue_identity(it.get("uri", "")))
             st = str(it.get("state") or "")
-            if existing == ident and st in (
-                    "pending", "claiming", "handing", "handing_unknown", "playing", "done"):
+            same_video = is_youtube and video_id and it.get("video_id") == video_id
+            if (same_video or existing == ident) and st in (
+                    "pending", "claiming", "handing", "handing_unknown", "playing"):
                 res = {"ok": True, "id": str(it.get("id", "")),
                        "duplicate": True, "duplicate_reason": "identity"}
                 queue_add_log(uri, ident, request_id, source, res)
@@ -1458,6 +1463,12 @@ def queue_add(uri, title="", request_id="", source="radio-dispatch",
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "updated": "",
         }
+        if origin == "pult":
+            item["origin"] = "pult"
+        elif requester_uid:
+            item["requester_uid"] = str(requester_uid)
+            if announcement_name and is_youtube and origin == "chat":
+                item["announcement_name"] = announcement_name
         if is_youtube:
             item["kind"] = "youtube"
             item["video_id"] = video_id
@@ -1526,13 +1537,18 @@ def process_one(req, rid):
     uid = req.get("uid") or 0
     phrase = str(req.get("phrase") or "")
     url = str(req.get("url") or "")
-    if is_duplicate(uid, phrase, url):
+    if not req.get("skip") and is_duplicate(uid, phrase, url or req.get("rel")):
         write_result(result_obj(
             False, err="дубль заявки: повтори через 10 секунд",
             phrase=phrase[:120],
         ), rid)
         return 0
 
+    owner = {"requester_uid": uid, "origin": req.get("origin", "chat")}
+    if (QUEUE_DIR / "announce_requests.json").is_file():
+        import radio_announcements as speech
+        if speech.enabled(QUEUE_DIR):
+            owner["announcement_name"] = speech.public_name(req)
     target_hint = {
         k: req.get(k)
         for k in ("uid", "nick", "priv", "quote", "chat_id")
@@ -1587,6 +1603,7 @@ def process_one(req, rid):
             display_title,
             request_id=rid,
             source="radio-dispatch",
+            **owner,
             kind="youtube",
             video_id=video_id,
             artist=yt_artist,
@@ -1637,6 +1654,7 @@ def process_one(req, rid):
             display_phrase,
             request_id=rid,
             source="radio-dispatch",
+            **owner,
             kind="youtube",
             video_id=video_id,
         ) or {}
@@ -1677,7 +1695,7 @@ def process_one(req, rid):
         return 0
 
     title = title_from_path(cand)
-    added = queue_add(str(cand), title, request_id=rid, source="radio-dispatch") or {}
+    added = queue_add(str(cand), title, request_id=rid, source="radio-dispatch", **owner) or {}
     queue_id = str(added.get("id") or "").strip()
     # Успех объявляем только при ok=true И реальном подтверждённом queue_id.
     ok = bool(added.get("ok")) and bool(queue_id)
@@ -1759,6 +1777,10 @@ def main():
             items = read_request_files()
             if not items:
                 break
+            # Приоритет до поиска. Стабильная сортировка сохраняет FIFO
+            # внутри каждого источника, команда skip не ждёт поиска.
+            items.sort(key=lambda pair: (not pair[1].get("skip"),
+                                         pair[1].get("origin") != "pult"))
             for path, req in items:
                 rid = str(req.get("id") or path.stem)
                 try: path.unlink()

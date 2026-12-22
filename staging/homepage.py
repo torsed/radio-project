@@ -9,6 +9,8 @@ import uuid
 import fcntl
 import threading
 
+import radio_order
+
 # ── порт открывается ДО тяжёлой инициализации ───────────────────────────
 # Гонка при перезапуске страницы: пока грузится модуль и поднимается
 # сервер (250–380 мс), порт 8090 ещё не слушает — nginx отдавал клиенту
@@ -5847,7 +5849,9 @@ def request_kind_of(item):
 
 def dj_q_view():
     out = []
-    for i in dj_q_load()["items"]:
+    state = dj_q_load()
+    radio_order.arrange(state)
+    for i in state["items"]:
         uri = str(i.get("uri") or "")
         kind = request_kind_of(i)
         out.append({"id": i.get("id"), "uri": uri,
@@ -6030,7 +6034,7 @@ def dj_q_add(uri, title="", request_id="", source=""):
                 return res
         item = {"id": "DJ-" + uuid.uuid4().hex[:12], "uri": uri,
                 "title": str(title or Path(uri).name)[:120],
-                "request_id": rid, "identity": ident,
+                "request_id": rid, "identity": ident, "origin": "pult",
                 "state": "pending", "rid": "", "error": "",
                 "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "updated": ""}
         d["items"].append(item)
@@ -6076,24 +6080,10 @@ def dj_q_move(iid, direction):
     try:
         fcntl.flock(fp.fileno(), fcntl.LOCK_EX)
         d = dj_q_load()
-        n, it = dj_q_find(d, str(iid or ""))
-        if it is None:
-            return {"ok": False, "err": "заявка не найдена"}
-        if it.get("state") != "pending":
-            return {"ok": False, "err": "можно перемещать только ожидающие заявки"}
-        if direction not in ("up", "down"):
-            return {"ok": False, "err": "направление up или down"}
-        step = -1 if direction == "up" else 1
-        j = n + step
-        # В интерфейсе показаны только активные заявки. Пропускаем завершённые
-        # и уже переданные в Liquidsoap, иначе видимый порядок может не измениться.
-        while 0 <= j < len(d["items"]) and d["items"][j].get("state") != "pending":
-            j += step
-        if j < 0 or j >= len(d["items"]):
-            return {"ok": False, "err": "уже крайняя среди ожидающих"}
-        d["items"][n], d["items"][j] = d["items"][j], d["items"][n]
-        dj_q_save(d)
-        return {"ok": True}
+        result = radio_order.move(d, str(iid or ""), direction)
+        if result["ok"]:
+            dj_q_save(d)
+        return result
     except Exception as e:
         return {"ok": False, "err": str(e)[:120]}
     finally:
@@ -6322,6 +6312,8 @@ def dj_q_prev():
         if prev is None:
             prev = done_idx[-1] if len(done_idx) > 1 else done_idx[0]
         item = items.pop(prev)
+        item["manual_position"] = True
+        item.pop("turn_counted", None)
         item["state"] = "pending"
         item["rid"] = ""
         item["error"] = ""
@@ -6902,7 +6894,7 @@ def dj_request(q, skip, uid=0):
     try:
         Path(DJ_RES).unlink(missing_ok=True)
         rid = dj_new_id(uid)
-        dj_write_request({"phrase": q, "id": rid, "uid": uid}, rid)
+        dj_write_request({"phrase": q, "id": rid, "uid": uid, "origin": "pult"}, rid)
     except Exception as e:
         return {"ok": False, "err": "не могу записать заявку: " + str(e)[:80]}
     return {"ok": True, "id": rid, "rel": "принял, заявка %s" % rid}

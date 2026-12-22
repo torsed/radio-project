@@ -2,7 +2,7 @@
 """Task C tests: staged radio-queue-pump, unified order + stream recovery.
 
 Запуск: python3 -m unittest discover -s tests -p 'test_pump.py' -v
-Все временные файлы живут внутри этого каталога_tests/_tmp.
+Временные файлы размещаются в системном каталоге для тестов.
 """
 import json
 import os
@@ -23,7 +23,7 @@ STAGING = HERE.parent
 PUMP = Path(os.environ.get("PUMP_PATH") or str(STAGING / "radio-queue-pump.py"))
 if not PUMP.exists():
     PUMP = STAGING / "staging" / "radio-queue-pump.py"
-TMP_ROOT = HERE / "_tmp"
+TMP_ROOT = Path(tempfile.gettempdir())
 
 
 def item(iid, kind, created, **kw):
@@ -53,6 +53,11 @@ def make_feeder_handler(feeder):
                 pass
 
         def do_POST(self):
+            if self.path.startswith("/expire?"):
+                sid = self.path.partition("stream_id=")[2]
+                if getattr(feeder, "expire", False):
+                    return self.reply(200, {"stream_id": sid, "expired": True})
+                return self.reply(404, {})
             n = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(n).decode("utf-8", "replace")
             try:
@@ -62,6 +67,10 @@ def make_feeder_handler(feeder):
             feeder.enqueues.append(d)
             feeder.order.append(("enqueue", d.get("item")))
             sid = d.get("stream_id")
+            if feeder.drop_reply:
+                feeder.active.add(sid)
+                self.close_connection = True
+                return
             if feeder.nack:
                 self.reply(503, {"ok": False, "error": "feeder down"})
             elif feeder.ack_response is not None:
@@ -90,6 +99,7 @@ class FakeFeeder:
         self.active = set()
         self.status_overrides = {}
         self.status_404 = set()
+        self.drop_reply = False
         self.ack_response = None
         self.order = order
         self.nack = False
@@ -114,7 +124,7 @@ class FakeLiquidsoap:
         self.journal_dir = journal_dir
         self.order = order
         self.commands = []
-        self.length = "999"
+        self.length = "0"
         self.rid = 10
         self.seq = 0
         outer = self
@@ -200,6 +210,11 @@ class PumpTest(unittest.TestCase):
 
     # ----- helpers -------------------------------------------------------
     def write_state(self, items):
+        for row in items:
+            if row["uri"].startswith("/srv/radio/music/"):
+                path = self.work / Path(row["uri"]).name
+                path.write_bytes(b"fixture")
+                row["uri"] = str(path)
         self.queue.write_text(json.dumps({"version": 1, "items": items}, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def read_state(self):
@@ -226,6 +241,60 @@ class PumpTest(unittest.TestCase):
         self.write_state(st["items"])
 
     # ----- scenarios -----------------------------------------------------
+    def test_booth_first_then_round_robin_across_100_restarts(self):
+        tracks = []
+        for name, uid in (("A", "1"), ("B", "2")):
+            tracks.extend(item(name + str(i), "file", "", requester_uid=uid)
+                          for i in range(25))
+        for i in range(25):
+            tracks.append(item("text" + str(i), "youtube", "", origin="pult"))
+            tracks.append(item("file" + str(i), "file", "", origin="pult"))
+        self.write_state(tracks)
+        expected = [name + str(i) for pair in (("text", "file"), ("A", "B"))
+                    for i in range(25) for name in pair]
+        for n, iid in enumerate(expected, 1):
+            self.tick()
+            self.assertEqual(len(self.order), n)
+            self.assertEqual(self.order[-1][1], iid)
+            if iid.startswith("text"):
+                self.stream_event(self.find(iid)["stream_id"], "END")
+            else:
+                self.liq.write_journal("PLAY", iid, self.liq.rid)
+        self.tick()
+        self.assertTrue(all(x["state"] == "done" for x in self.read_state()["items"]))
+
+    def test_new_dj_request_preserves_active_song_and_next_chat_turn(self):
+        self.write_state([item("A1", "file", "", requester_uid=1),
+                          item("A2", "file", "", requester_uid=1),
+                          item("B", "file", "", requester_uid=2)])
+        self.tick()
+        state = self.read_state()
+        state["items"].append(item("DJ", "file", "", origin="pult"))
+        self.write_state(state["items"])
+        self.tick()
+        self.assertEqual(self.order, [("push", "A1")])
+        for iid in ("A1", "DJ", "B"):
+            self.liq.write_journal("PLAY", iid, self.liq.rid)
+            self.tick()
+        self.assertEqual([x[1] for x in self.order], ["A1", "DJ", "B", "A2"])
+
+    def test_lost_reply_keeps_stream_id_until_confirmed(self):
+        self.feeder.drop_reply = True
+        self.write_state([item("T", "youtube", "", requester_uid=3)])
+        self.tick()
+        sid = self.feeder.enqueues[0]["stream_id"]
+        self.assertEqual(self.find("T")["state"], "handing_unknown")
+        self.old_claim("T")
+        self.tick()
+        self.assertEqual(self.find("T")["stream_id"], sid)
+        self.stream_event(sid, "START")
+        self.tick()
+        self.assertEqual(self.read_state()["last_listener"], "3")
+        self.stream_event(sid, "END")
+        self.tick()
+        self.assertEqual(self.find("T")["state"], "done")
+        self.assertEqual(len(self.feeder.enqueues), 1)
+
     def test_a_youtube_file_youtube_strict_created_order(self):
         self.write_state([
             item("YT1", "youtube", "2026-11-28T10:00:00+0000"),
@@ -391,6 +460,36 @@ class PumpTest(unittest.TestCase):
         self.tick()
         self.assertEqual(len(self.feeder.enqueues), 0)
         self.assertEqual(self.find("YT1")["state"], "done")
+
+    def test_second_attempt_waits_for_confirmed_expiry(self):
+        sid = "waiting"
+        self.handing(sid, attempts=2, with_start=False)
+        self.feeder.status_overrides[sid] = "queued"
+        self.tick()
+        self.assertEqual(self.find("YT1")["state"], "handing")
+        self.feeder.expire = True
+        self.tick()
+        self.assertEqual(self.find("YT1")["error"], "queue timeout")
+        self.assertFalse(self.feeder.enqueues)
+
+    def test_files_and_lost_play(self):
+        rows = [item(name, "file", "") for name in ("missing","empty","broken","next")]
+        for row in rows[:2]:
+            row["uri"] = str(self.work / row["id"])
+        (self.work / "empty").touch()
+        self.write_state(rows)
+        for _ in range(3):
+            self.tick()
+        self.assertEqual(self.order, [("push", "broken")])
+        self.old_claim("broken")
+        self.liq.length = "1"
+        self.tick()
+        self.assertEqual(len(self.order), 1)
+        self.liq.length = "0"
+        self.tick()
+        self.assertEqual(self.order[-1], ("push","next"))
+        for row in rows[:3]:
+            self.assertEqual(self.find(row["id"])["state"], "error")
 
     def test_i_no_start_status_queued_no_second_enqueue(self):
         sid = "st-nostart-queued"
